@@ -1,0 +1,211 @@
+{
+  "project": "local-ai-researcher",
+  "description": "Autonomous AI Paper Researcher — Search, download, index, and summarize scientific papers using local LLMs and LangChain, fully containerized via Docker Compose.",
+  "phases": [
+    {
+      "id": "phase_1a_project_scaffold",
+      "phase": 1,
+      "name": "Phase 1a: Project Scaffold & Environment Configuration",
+      "priority": "MUST",
+      "description": "Create the base project structure and environment configuration. Generate backend/requirements.txt with all dependencies (langchain, langchain-community, langsmith, fastapi, uvicorn, pypdf, arxiv, requests, chromadb or qdrant-client). Create .env.example documenting every required variable: OLLAMA_BASE_URL, VECTOR_DB_HOST, LANGCHAIN_TRACING_V2, LANGCHAIN_ENDPOINT, LANGCHAIN_API_KEY, LANGCHAIN_PROJECT. Create backend/ and frontend/ directory skeletons with empty __init__.py files.",
+      "files": [
+        "backend/requirements.txt",
+        "frontend/requirements.txt",
+        ".env.example",
+        "backend/__init__.py",
+        "frontend/__init__.py"
+      ],
+      "acceptance_criteria": [
+        "All packages install from backend/requirements.txt without conflicts in Python 3.11+",
+        ".env.example documents every required environment variable with inline comments",
+        "No import errors when running: python -c 'import langchain, langsmith, fastapi, arxiv, chromadb'",
+        "backend/ and frontend/ directories exist with __init__.py"
+      ],
+      "passes": true
+    },
+    {
+      "id": "phase_1b_docker_infrastructure",
+      "phase": 1,
+      "name": "Phase 1b: Docker Compose Infrastructure & Ollama Auto-Pull",
+      "priority": "MUST",
+      "description": "Write docker-compose.yml defining 4 services: ollama (official image, persists models in ./ollama_data volume), vector-db (Qdrant or ChromaDB, persists data in ./vector_data volume), backend (Python 3.11, mounts backend/ dir), and frontend (Streamlit, mounts frontend/ dir). Write ollama/entrypoint.sh: a bash script that waits for the Ollama API to be healthy, then runs 'ollama pull llama3:8b' and 'ollama pull nomic-embed-text'. All services must share a Docker user-defined bridge network. Write Dockerfiles for backend and frontend.",
+      "files": [
+        "docker-compose.yml",
+        "ollama/entrypoint.sh",
+        "backend/Dockerfile",
+        "frontend/Dockerfile"
+      ],
+      "acceptance_criteria": [
+        "docker-compose.yml defines exactly 4 services: ollama, vector-db, backend, frontend",
+        "All services are on the same internal Docker network",
+        "ollama/entrypoint.sh correctly waits for the Ollama API on port 11434 before pulling models",
+        "ollama service persists models in ./ollama_data Docker volume",
+        "vector-db service persists data in ./vector_data Docker volume",
+        "backend service environment includes OLLAMA_BASE_URL=http://ollama:11434 and VECTOR_DB_HOST",
+        "Running 'docker-compose up --build' starts all 4 services without errors"
+      ],
+      "passes": true
+    },
+    {
+      "id": "phase_2a_arxiv_search_tool",
+      "phase": 2,
+      "name": "Phase 2a: ArXiv Search Tool",
+      "priority": "MUST",
+      "description": "Implement the ArXiv Search Tool in backend/tools.py as a LangChain @tool. Use the official Python 'arxiv' SDK. The tool must accept a search query string, sort results by most recent publication date, and return a list of results each containing: title (str), authors (list[str]), summary (str), and pdf_url (str). Include a rate-limit sleep of 3 seconds between API calls. Handle SDK errors gracefully with informative error messages.",
+      "files": [
+        "backend/tools.py",
+        "backend/tests/test_tools.py"
+      ],
+      "acceptance_criteria": [
+        "arxiv_search(query='transformer attention') returns a list of dicts with keys: title, authors, summary, pdf_url",
+        "Results are sorted by most recent publication date",
+        "Tool sleeps 3 seconds between calls to respect ArXiv rate limits",
+        "Tool raises a descriptive exception if the ArXiv SDK fails or returns zero results",
+        "Unit tests mock the arxiv SDK and verify happy path and error handling",
+        "pytest backend/tests/test_tools.py::test_arxiv_* passes without internet connection"
+      ],
+      "passes": true
+    },
+    {
+      "id": "phase_2b_pdf_downloader_parser",
+      "phase": 2,
+      "name": "Phase 2b: PDF Downloader & Academic Chunking Parser",
+      "priority": "MUST",
+      "description": "Implement the PDF Downloader and Parser in backend/tools.py as a LangChain @tool. The tool must: (1) Accept a PDF URL and a target filename, download the PDF to a shared volume path (e.g. /data/papers/). (2) Load the file using PyPDFLoader from langchain-community. (3) Split the content using RecursiveCharacterTextSplitter with chunk_size=1000, chunk_overlap=200, and separators=['\\n\\n', '\\n', '.']. (4) Return the list of Document chunks. Handle corrupt, empty, or access-blocked PDFs gracefully, logging a warning and returning an empty list.",
+      "files": [
+        "backend/tools.py",
+        "backend/tests/test_tools.py"
+      ],
+      "acceptance_criteria": [
+        "pdf_downloader_and_parser(pdf_url, filename) returns a list of LangChain Document objects",
+        "Documents are split using RecursiveCharacterTextSplitter with chunk_size=1000, chunk_overlap=200",
+        "Separator list includes double-newline, single-newline, and period",
+        "Function handles HTTP errors (404, 403) and returns an empty list with a logged warning",
+        "Function handles corrupt PDFs (zero pages extracted) and returns an empty list",
+        "PDF files are saved to /data/papers/ (configurable via DATA_DIR env var)",
+        "pytest backend/tests/test_tools.py::test_pdf_* passes with mocked HTTP requests and mock PDF files"
+      ],
+      "passes": true
+    },
+    {
+      "id": "phase_3a_agent_core",
+      "phase": 3,
+      "name": "Phase 3a: LangChain Tool-Calling Agent",
+      "priority": "MUST",
+      "description": "Implement the core autonomous researcher agent in backend/agent.py. (1) Initialize ChatOllama using the OLLAMA_BASE_URL and OLLAMA_MODEL env vars. (2) Build a system prompt that instructs the agent to act as a rigorous scientific researcher: it must autonomously decide whether to search ArXiv, download and parse a paper, or query the vector store based on the user's question. (3) Assemble the agent using LangChain's create_tool_calling_agent and AgentExecutor, binding the arxiv_search and pdf_downloader_and_parser tools. (4) All LLM calls must be traced automatically via LangSmith environment variables.",
+      "files": [
+        "backend/agent.py",
+        "backend/tests/test_agent.py"
+      ],
+      "acceptance_criteria": [
+        "get_agent() factory function returns a configured AgentExecutor",
+        "Agent uses ChatOllama with model name and base URL read from environment variables",
+        "Agent has access to both arxiv_search and pdf_downloader_and_parser tools",
+        "System prompt instructs the agent to act as a rigorous scientific researcher",
+        "Agent invokes tools autonomously based on user intent without hardcoded logic",
+        "pytest backend/tests/test_agent.py passes with mocked ChatOllama and mocked tool calls"
+      ],
+      "passes": true
+    },
+    {
+      "id": "phase_3b_map_reduce_summarizer",
+      "phase": 3,
+      "name": "Phase 3b: Map-Reduce Paper Summarization Chain",
+      "priority": "MUST",
+      "description": "Implement the Map-Reduce summarization pipeline in backend/agent.py as a standalone function summarize_paper(chunks: list[Document]) -> str. (1) Map step: for each Document chunk, run a prompt asking the LLM to extract key ideas. Chunks should be processed in parallel using LangChain's batch processing. (2) Reduce step: concatenate all partial summaries and run a final prompt that consolidates them into a structured Markdown report with sections: Background, Methodology, Key Contributions, and Future Work. Handle edge cases: if chunks list is empty, return a descriptive error string.",
+      "files": [
+        "backend/agent.py",
+        "backend/tests/test_agent.py"
+      ],
+      "acceptance_criteria": [
+        "summarize_paper(chunks) returns a non-empty Markdown string when given valid Document chunks",
+        "Output Markdown contains at minimum the sections: Background, Methodology, Key Contributions, Future Work",
+        "Map step processes each chunk individually with a focused summarization prompt",
+        "Reduce step combines all partial summaries into one consolidated report",
+        "summarize_paper([]) returns a descriptive error string, does not raise an unhandled exception",
+        "pytest backend/tests/test_agent.py::test_summarize_* passes with mocked LLM calls"
+      ],
+      "passes": true
+    },
+    {
+      "id": "phase_4a_vector_db_indexing",
+      "phase": 4,
+      "name": "Phase 4a: Dynamic Vector DB Indexing",
+      "priority": "MUST",
+      "description": "Implement the vector store factory and hot-indexing logic in backend/vector_store.py. (1) Implement get_vector_store(collection_name: str) -> VectorStore that instantiates a Chroma or Qdrant client (chosen via VECTOR_DB_BACKEND env var, defaulting to 'chroma') pointing to the VECTOR_DB_HOST. Use OllamaEmbeddings with model 'nomic-embed-text'. (2) Implement index_paper(chunks: list[Document], collection_name: str) -> int that embeds all chunks using nomic-embed-text and adds them to the named collection. Returns the number of chunks indexed. Each collection corresponds to one paper (use the arxiv paper ID as collection_name).",
+      "files": [
+        "backend/vector_store.py",
+        "backend/tests/test_vector_store.py"
+      ],
+      "acceptance_criteria": [
+        "get_vector_store('paper-123') returns a Chroma or Qdrant VectorStore instance",
+        "VECTOR_DB_BACKEND env var switches between 'chroma' and 'qdrant' implementations",
+        "index_paper(chunks, 'paper-123') returns the count of successfully indexed chunks",
+        "OllamaEmbeddings uses nomic-embed-text model at OLLAMA_BASE_URL",
+        "Calling index_paper twice for the same collection does not create duplicate entries (idempotent)",
+        "pytest backend/tests/test_vector_store.py passes with mocked Ollama embeddings and mocked vector DB client"
+      ],
+      "passes": true
+    },
+    {
+      "id": "phase_4b_fastapi_endpoints",
+      "phase": 4,
+      "name": "Phase 4b: FastAPI Backend Endpoints",
+      "priority": "MUST",
+      "description": "Implement the FastAPI application in backend/main.py with the following endpoints: (1) POST /search: accepts {query: str, max_results: int = 5}, returns list of paper metadata from ArXiv. (2) POST /summarize: accepts {pdf_url: str, paper_id: str}, downloads the PDF, indexes it into the vector store, runs the Map-Reduce summarizer, and returns {summary: str, chunks_indexed: int}. (3) POST /chat: accepts {question: str, paper_id: str}, queries the vector store for the specified paper_id collection, and streams the agent's grounded answer. (4) GET /health: returns {status: 'ok'}. All endpoints must read LangSmith env vars and produce traces.",
+      "files": [
+        "backend/main.py",
+        "backend/tests/test_main.py"
+      ],
+      "acceptance_criteria": [
+        "GET /health returns HTTP 200 with {\"status\": \"ok\"}",
+        "POST /search returns a list of dicts with title, authors, summary, pdf_url",
+        "POST /summarize returns {summary, chunks_indexed} and saves PDF to /data/papers/",
+        "POST /chat returns a streamed response grounded in the specified paper's vector collection",
+        "POST /chat with a paper_id that has not been indexed returns HTTP 404 with a descriptive error",
+        "FastAPI app starts without errors: uvicorn backend.main:app --host 0.0.0.0 --port 8000",
+        "pytest backend/tests/test_main.py passes using FastAPI TestClient with mocked agent and vector store"
+      ],
+      "passes": true
+    },
+    {
+      "id": "phase_5a_streamlit_search_and_summary",
+      "phase": 5,
+      "name": "Phase 5a: Streamlit Search & Summary UI",
+      "priority": "MUST",
+      "description": "Implement the Streamlit frontend in frontend/app.py. (1) Page layout: set page title to 'AI Paper Researcher', wide layout, sidebar on the left. (2) Sidebar: text input for the ArXiv search query, a slider for max_results (1-20, default 5), and a status panel showing Ollama model availability. (3) Main panel: 'Search Papers' button triggers POST /search and displays results as cards (title bold, authors italic, expandable abstract). (4) Each result card has a 'Download & Summarize' button that triggers POST /summarize, shows a spinner while processing, then renders the returned Markdown summary in the main panel. (5) The sidebar also shows a real-time download/indexing progress indicator.",
+      "files": [
+        "frontend/app.py"
+      ],
+      "acceptance_criteria": [
+        "Streamlit app launches without errors: streamlit run frontend/app.py",
+        "Search form sends POST /search and renders paper cards with title, authors, and collapsible abstract",
+        "Clicking 'Download & Summarize' shows a spinner and then renders the Markdown summary returned from POST /summarize",
+        "Markdown summary correctly renders section headers (Background, Methodology, etc.)",
+        "Sidebar displays model status pulled from GET /health",
+        "App handles backend connection errors gracefully with st.error() messages"
+      ],
+      "passes": true
+    },
+    {
+      "id": "phase_5b_streamlit_chat_and_langsmith_config",
+      "phase": 5,
+      "name": "Phase 5b: Streamlit Interactive Chat & LangSmith Config Panel",
+      "priority": "MUST",
+      "description": "Extend frontend/app.py with: (1) Interactive Chat tab: after a paper has been summarized, a chat input appears below. Each user message is sent to POST /chat with the current paper_id. The response is streamed and displayed incrementally using st.write_stream or st.chat_message. Chat history is maintained in st.session_state. (2) LangSmith Config panel in the sidebar: collapsible section with text inputs for LANGCHAIN_API_KEY and LANGCHAIN_PROJECT. When saved, these are injected into the backend request headers or stored in st.session_state for the session. Include a brief disclaimer: 'AI-generated summaries may contain inaccuracies. Always consult the original publication.'",
+      "files": [
+        "frontend/app.py"
+      ],
+      "acceptance_criteria": [
+        "Chat input appears after a paper has been successfully summarized",
+        "User messages are sent to POST /chat with the correct paper_id",
+        "Responses are displayed as streamed tokens in a chat-style interface",
+        "Chat history (user and assistant messages) persists in st.session_state across interactions",
+        "LangSmith config panel is present in the sidebar and allows API key and project name input",
+        "Disclaimer banner 'AI-generated summaries may contain inaccuracies. Always consult the original publication.' is visible on every page load",
+        "App handles streaming errors (connection drops) gracefully with st.error()"
+      ],
+      "passes": true
+    }
+  ]
+}

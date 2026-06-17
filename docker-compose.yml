@@ -1,0 +1,75 @@
+version: '3.8'
+
+services:
+  ollama:
+    image: ollama/ollama:latest
+    container_name: researcher-ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+      - ./ollama/entrypoint.sh:/entrypoint.sh
+    entrypoint: ["/bin/bash", "/entrypoint.sh"]
+    networks:
+      - researcher-network
+
+  vector-db:
+    image: chromadb/chroma:latest
+    container_name: researcher-vector-db
+    ports:
+      - "8001:8000"
+    volumes:
+      - vector_data:/chroma/chroma
+    networks:
+      - researcher-network
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: researcher-backend
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./backend:/app/backend
+      - shared_data:/data
+    env_file:
+      - .env
+    environment:
+      - OLLAMA_BASE_URL=http://ollama:11434
+      - VECTOR_DB_HOST=vector-db
+      - VECTOR_DB_BACKEND=chroma
+      - DATA_DIR=/data
+      - PYTHONPATH=/app
+    depends_on:
+      - ollama
+      - vector-db
+    networks:
+      - researcher-network
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: researcher-frontend
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./frontend:/app
+    env_file:
+      - .env
+    environment:
+      - BACKEND_URL=http://backend:8000
+    depends_on:
+      - backend
+    networks:
+      - researcher-network
+
+volumes:
+  ollama_data:
+  vector_data:
+  shared_data:
+
+networks:
+  researcher-network:
+    driver: bridge
